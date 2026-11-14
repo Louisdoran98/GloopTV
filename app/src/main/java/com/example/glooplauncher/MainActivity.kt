@@ -246,11 +246,11 @@ private suspend fun fetchLocalWeather(): WeatherState? = withContext(Dispatchers
         }
 
         val daily = json.getJSONObject("daily")
-        val sunriseStr = daily.getJSONArray("sunrise").getString(0) // e.g., "2026-11-14T07:32"
-        val sunsetStr = daily.getJSONArray("sunset").getJSONArray().let { "" } // fallback guard
+        val sunriseStr = daily.getJSONArray("sunrise").getString(0)
+        val sunsetStr = daily.getJSONArray("sunset").getString(0)
 
         val sunriseMinutes = parseIsoMinutes(sunriseStr) ?: (7 * 60)
-        val sunsetMinutes = parseIsoMinutes(daily.getJSONArray("sunset").getString(0)) ?: (16 * 60 + 30)
+        val sunsetMinutes = parseIsoMinutes(sunsetStr) ?: (16 * 60 + 30)
 
         WeatherState(
             temperatureC = temp,
@@ -933,7 +933,6 @@ fun MountainLandscapeBackground(
                 }
 
                 SkyPhase.SUNSET -> {
-                    // Low golden sunset disc behind the peaks
                     drawCircle(
                         color = Color(0x44FDE68A),
                         radius = 95.dp.toPx(),
@@ -947,7 +946,6 @@ fun MountainLandscapeBackground(
                 }
 
                 SkyPhase.DAY -> {
-                    // Higher bright daytime sun
                     drawCircle(
                         color = Color(0x33FEF9C3),
                         radius = 78.dp.toPx(),
@@ -978,7 +976,7 @@ fun MountainLandscapeBackground(
         }
         drawPath(path = farPath, color = farMountainColor)
 
-        // 4. High Drifting Clouds (Thicker and darker when raining)
+        // 4. High Drifting Clouds
         val cloudColorHigh = when {
             isRaining -> Color(0x6694A3B8)
             skyPhase == SkyPhase.NIGHT -> Color(0x2894A3B8)
