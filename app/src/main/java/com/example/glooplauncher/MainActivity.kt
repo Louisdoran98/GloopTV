@@ -55,6 +55,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -71,16 +72,38 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+
+// Local coordinates (Failsworth / Greater Manchester) — edit if needed
+private const val WEATHER_LAT = 53.5048
+private const val WEATHER_LON = -2.1657
+
+data class WeatherState(
+    val temperatureC: Int? = null,
+    val conditionLabel: String = "",
+    val isRaining: Boolean = false,
+    val sunriseMinutes: Int = 7 * 60,      // fallback 07:00
+    val sunsetMinutes: Int = 16 * 60 + 30  // fallback 16:30
+)
+
+enum class SkyPhase {
+    DAY,
+    SUNSET,
+    NIGHT
+}
 
 data class ActivePlayback(
     val title: String = "",
@@ -186,6 +209,70 @@ val dvdBounceColors = listOf(
     Color(0xFF8B5CF6), // Purple
     Color(0xFFEF4444)  // Coral Red
 )
+
+private suspend fun fetchLocalWeather(): WeatherState? = withContext(Dispatchers.IO) {
+    try {
+        val url = "https://api.open-meteo.com/v1/forecast" +
+            "?latitude=$WEATHER_LAT&longitude=$WEATHER_LON" +
+            "&current=temperature_2m,precipitation,rain,showers,weather_code" +
+            "&daily=sunrise,sunset" +
+            "&timezone=auto&forecast_days=1"
+
+        val responseText = URL(url).readText()
+        val json = JSONObject(responseText)
+
+        val current = json.getJSONObject("current")
+        val temp = current.getDouble("temperature_2m").roundToInt()
+        val code = current.getInt("weather_code")
+        val precip = current.optDouble("precipitation", 0.0)
+        val rainVal = current.optDouble("rain", 0.0)
+        val showersVal = current.optDouble("showers", 0.0)
+
+        // WMO Weather codes for drizzle, rain, showers, or thunderstorms
+        val rainCodes = setOf(51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99)
+        val isRaining = code in rainCodes || precip > 0.0 || rainVal > 0.0 || showersVal > 0.0
+
+        val conditionLabel = when (code) {
+            0 -> "Clear"
+            1, 2 -> "Partly Cloudy"
+            3 -> "Overcast"
+            45, 48 -> "Foggy"
+            in 51..57 -> "Drizzle"
+            in 61..67 -> "Rain"
+            in 71..77, 85, 86 -> "Snow"
+            in 80..82 -> "Showers"
+            in 95..99 -> "Thunderstorm"
+            else -> if (isRaining) "Rain" else "Cloudy"
+        }
+
+        val daily = json.getJSONObject("daily")
+        val sunriseStr = daily.getJSONArray("sunrise").getString(0) // e.g., "2026-11-14T07:32"
+        val sunsetStr = daily.getJSONArray("sunset").getJSONArray().let { "" } // fallback guard
+
+        val sunriseMinutes = parseIsoMinutes(sunriseStr) ?: (7 * 60)
+        val sunsetMinutes = parseIsoMinutes(daily.getJSONArray("sunset").getString(0)) ?: (16 * 60 + 30)
+
+        WeatherState(
+            temperatureC = temp,
+            conditionLabel = conditionLabel,
+            isRaining = isRaining,
+            sunriseMinutes = sunriseMinutes,
+            sunsetMinutes = sunsetMinutes
+        )
+    } catch (e: Exception) {
+        null
+    }
+}
+
+private fun parseIsoMinutes(isoString: String): Int? {
+    return try {
+        val timePart = isoString.substringAfter("T")
+        val parts = timePart.split(":")
+        parts[0].toInt() * 60 + parts[1].toInt()
+    } catch (e: Exception) {
+        null
+    }
+}
 
 @Composable
 fun GloopTVApp(
@@ -304,15 +391,31 @@ fun GloopTVApp(
 
     val isMusicPlaying = activePlayback?.isPlaying == true || isAudioActive
 
+    // Live Local Weather Polling (Updates every 15 minutes)
+    var weatherState by remember { mutableStateOf(WeatherState()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val updated = fetchLocalWeather()
+            if (updated != null) {
+                weatherState = updated
+            }
+            delay(15 * 60 * 1000L)
+        }
+    }
+
+    // Hat, Sleep State (9 PM - 6 AM), and Astronomical Sky Phase
     var currentHat by remember { mutableStateOf(HatType.NONE) }
     var isSleeping by remember { mutableStateOf(false) }
+    var skyPhase by remember { mutableStateOf(SkyPhase.SUNSET) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(weatherState) {
         while (true) {
             val cal = Calendar.getInstance()
             val month = cal.get(Calendar.MONTH)
             val day = cal.get(Calendar.DAY_OF_MONTH)
             val hour = cal.get(Calendar.HOUR_OF_DAY)
+            val minute = cal.get(Calendar.MINUTE)
+            val nowMinutes = hour * 60 + minute
 
             val nightTime = hour >= 21 || hour < 6
             isSleeping = nightTime
@@ -323,6 +426,20 @@ fun GloopTVApp(
                 month == Calendar.DECEMBER && day in 1..26 -> HatType.CHRISTMAS
                 else -> HatType.NONE
             }
+
+            // Determine accurate local sky phase from fetched sunrise/sunset
+            val sunriseStart = weatherState.sunriseMinutes - 30
+            val sunriseEnd = weatherState.sunriseMinutes + 45
+            val sunsetStart = weatherState.sunsetMinutes - 45
+            val sunsetEnd = weatherState.sunsetMinutes + 35
+
+            skyPhase = when {
+                nowMinutes in sunriseStart..sunriseEnd -> SkyPhase.SUNSET
+                nowMinutes in sunsetStart..sunsetEnd -> SkyPhase.SUNSET
+                nowMinutes > sunriseEnd && nowMinutes < sunsetStart -> SkyPhase.DAY
+                else -> SkyPhase.NIGHT
+            }
+
             delay(15000)
         }
     }
@@ -331,6 +448,7 @@ fun GloopTVApp(
     var focusedIndex by remember { mutableIntStateOf(0) }
     var popTrigger by remember { mutableIntStateOf(0) }
 
+    // Screen Saver / DVD Idle State
     var isScreenSaverActive by remember { mutableStateOf(false) }
     val fiveMinutesMillis = 5 * 60 * 1000L
 
@@ -346,6 +464,7 @@ fun GloopTVApp(
         }
     }
 
+    // DVD physics variables
     var containerWidthPx by remember { mutableFloatStateOf(0f) }
     var containerHeightPx by remember { mutableFloatStateOf(0f) }
     val mascotBoxSizeDp = 150.dp
@@ -447,22 +566,27 @@ fun GloopTVApp(
             val total = if (favoriteApps.isNotEmpty()) favoriteApps.size else 1
             val focusRatio = (focusedIndex.toFloat() / (total - 1).coerceAtLeast(1))
 
+            // 1. Live Weather & Sunset-Synced Mountain Landscape
             MountainLandscapeBackground(
                 focusRatio = focusRatio,
-                isNightMode = isSleeping
+                skyPhase = skyPhase,
+                isRaining = weatherState.isRaining
             )
 
+            // 2. Main Home Screen UI Layer
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 40.dp, vertical = 28.dp)
             ) {
                 ClockHeader(
+                    weather = weatherState,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(top = 8.dp, start = 8.dp)
                 )
 
+                // Gloop perched on the foreground mountain peak when screensaver is inactive
                 if (!isScreenSaverActive) {
                     Box(
                         modifier = Modifier
@@ -562,6 +686,7 @@ fun GloopTVApp(
                 }
             }
 
+            // 3. DVD Screensaver Overlay Layer
             if (isScreenSaverActive) {
                 Box(
                     modifier = Modifier
@@ -579,6 +704,7 @@ fun GloopTVApp(
                 }
             }
 
+            // 4. App Drawer Overlay Layer
             AnimatedVisibility(
                 visible = isDrawerOpen,
                 enter = slideInVertically(
@@ -646,10 +772,18 @@ fun GloopTVApp(
     }
 }
 
+private data class RainDropSeed(
+    val xRatio: Float,
+    val yOffsetRatio: Float,
+    val lengthDp: Float,
+    val speedMultiplier: Float
+)
+
 @Composable
 fun MountainLandscapeBackground(
     focusRatio: Float,
-    isNightMode: Boolean
+    skyPhase: SkyPhase,
+    isRaining: Boolean
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "skyAnimation")
 
@@ -673,40 +807,81 @@ fun MountainLandscapeBackground(
         label = "fastClouds"
     )
 
+    val rainProgress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 950, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "rainLoop"
+    )
+
+    val rainDrops = remember {
+        List(75) { i ->
+            RainDropSeed(
+                xRatio = ((i * 73) % 100) / 100f,
+                yOffsetRatio = ((i * 37) % 100) / 100f,
+                lengthDp = 14f + (i % 4) * 6f,
+                speedMultiplier = 0.85f + (i % 3) * 0.2f
+            )
+        }
+    }
+
     val parallaxOffset by animateFloatAsState(
         targetValue = (focusRatio - 0.5f) * -45f,
         animationSpec = spring(stiffness = Spring.StiffnessLow),
         label = "mountainParallax"
     )
 
-    val skyTopColor by animateColorAsState(
-        targetValue = if (isNightMode) Color(0xFF060818) else Color(0xFF1E1B4B),
-        animationSpec = tween(1500),
-        label = "skyTop"
-    )
-    val skyMidColor by animateColorAsState(
-        targetValue = if (isNightMode) Color(0xFF131836) else Color(0xFF7C2D12),
-        animationSpec = tween(1500),
-        label = "skyMid"
-    )
-    val skyHorizonColor by animateColorAsState(
-        targetValue = if (isNightMode) Color(0xFF1E293B) else Color(0xFFF59E0B),
-        animationSpec = tween(1500),
-        label = "skyHorizon"
-    )
+    // Sky Colors driven by actual local sunrise/sunset + rain conditions
+    val targetTopColor = when {
+        isRaining && skyPhase != SkyPhase.NIGHT -> Color(0xFF1E293B)
+        skyPhase == SkyPhase.DAY -> Color(0xFF1E3A8A)
+        skyPhase == SkyPhase.SUNSET -> Color(0xFF1E1B4B)
+        else -> Color(0xFF060818)
+    }
+
+    val targetMidColor = when {
+        isRaining && skyPhase != SkyPhase.NIGHT -> Color(0xFF334155)
+        skyPhase == SkyPhase.DAY -> Color(0xFF3B82F6)
+        skyPhase == SkyPhase.SUNSET -> Color(0xFF7C2D12)
+        else -> Color(0xFF131836)
+    }
+
+    val targetHorizonColor = when {
+        isRaining && skyPhase != SkyPhase.NIGHT -> Color(0xFF475569)
+        skyPhase == SkyPhase.DAY -> Color(0xFF93C5FD)
+        skyPhase == SkyPhase.SUNSET -> Color(0xFFF59E0B)
+        else -> Color(0xFF1E293B)
+    }
+
+    val skyTopColor by animateColorAsState(targetValue = targetTopColor, animationSpec = tween(1500), label = "skyTop")
+    val skyMidColor by animateColorAsState(targetValue = targetMidColor, animationSpec = tween(1500), label = "skyMid")
+    val skyHorizonColor by animateColorAsState(targetValue = targetHorizonColor, animationSpec = tween(1500), label = "skyHorizon")
 
     val farMountainColor by animateColorAsState(
-        targetValue = if (isNightMode) Color(0xFF171E36) else Color(0xFF4C1D95),
+        targetValue = when {
+            skyPhase == SkyPhase.NIGHT -> Color(0xFF171E36)
+            isRaining -> Color(0xFF283548)
+            skyPhase == SkyPhase.DAY -> Color(0xFF312E81)
+            else -> Color(0xFF4C1D95)
+        },
         animationSpec = tween(1500),
         label = "farMountain"
     )
     val midMountainColor by animateColorAsState(
-        targetValue = if (isNightMode) Color(0xFF0F1426) else Color(0xFF2E1065),
+        targetValue = when {
+            skyPhase == SkyPhase.NIGHT -> Color(0xFF0F1426)
+            isRaining -> Color(0xFF1E293B)
+            skyPhase == SkyPhase.DAY -> Color(0xFF1E1B4B)
+            else -> Color(0xFF2E1065)
+        },
         animationSpec = tween(1500),
         label = "midMountain"
     )
     val nearRidgeColor by animateColorAsState(
-        targetValue = if (isNightMode) Color(0xFF070A14) else Color(0xFF110C24),
+        targetValue = if (skyPhase == SkyPhase.NIGHT) Color(0xFF070A14) else Color(0xFF110C24),
         animationSpec = tween(1500),
         label = "nearRidge"
     )
@@ -715,6 +890,7 @@ fun MountainLandscapeBackground(
         val w = size.width
         val h = size.height
 
+        // 1. Sky Gradient
         drawRect(
             brush = Brush.verticalGradient(
                 colors = listOf(skyTopColor, skyMidColor, skyHorizonColor),
@@ -723,48 +899,70 @@ fun MountainLandscapeBackground(
             )
         )
 
-        if (isNightMode) {
-            val starPositions = listOf(
-                Offset(w * 0.14f, h * 0.12f),
-                Offset(w * 0.28f, h * 0.22f),
-                Offset(w * 0.42f, h * 0.09f),
-                Offset(w * 0.56f, h * 0.18f),
-                Offset(w * 0.68f, h * 0.11f),
-                Offset(w * 0.85f, h * 0.15f),
-                Offset(w * 0.22f, h * 0.34f),
-                Offset(w * 0.61f, h * 0.29f)
-            )
-            starPositions.forEach { star ->
-                drawCircle(
-                    color = Color(0xCCFFFFFF),
-                    radius = 2.dp.toPx(),
-                    center = star
-                )
-            }
+        // 2. Celestial Bodies (Hidden behind storm cover if raining)
+        if (!isRaining) {
+            when (skyPhase) {
+                SkyPhase.NIGHT -> {
+                    val starPositions = listOf(
+                        Offset(w * 0.14f, h * 0.12f),
+                        Offset(w * 0.28f, h * 0.22f),
+                        Offset(w * 0.42f, h * 0.09f),
+                        Offset(w * 0.56f, h * 0.18f),
+                        Offset(w * 0.68f, h * 0.11f),
+                        Offset(w * 0.85f, h * 0.15f),
+                        Offset(w * 0.22f, h * 0.34f),
+                        Offset(w * 0.61f, h * 0.29f)
+                    )
+                    starPositions.forEach { star ->
+                        drawCircle(
+                            color = Color(0xCCFFFFFF),
+                            radius = 2.dp.toPx(),
+                            center = star
+                        )
+                    }
+                    drawCircle(
+                        color = Color(0x33E2E8F0),
+                        radius = 48.dp.toPx(),
+                        center = Offset(w * 0.34f, h * 0.24f)
+                    )
+                    drawCircle(
+                        color = Color(0xFFF8FAFC),
+                        radius = 28.dp.toPx(),
+                        center = Offset(w * 0.34f, h * 0.24f)
+                    )
+                }
 
-            drawCircle(
-                color = Color(0x33E2E8F0),
-                radius = 48.dp.toPx(),
-                center = Offset(w * 0.34f, h * 0.24f)
-            )
-            drawCircle(
-                color = Color(0xFFF8FAFC),
-                radius = 28.dp.toPx(),
-                center = Offset(w * 0.34f, h * 0.24f)
-            )
-        } else {
-            drawCircle(
-                color = Color(0x44FDE68A),
-                radius = 95.dp.toPx(),
-                center = Offset(w * 0.36f, h * 0.46f)
-            )
-            drawCircle(
-                color = Color(0xFFFEF3C7),
-                radius = 52.dp.toPx(),
-                center = Offset(w * 0.36f, h * 0.46f)
-            )
+                SkyPhase.SUNSET -> {
+                    // Low golden sunset disc behind the peaks
+                    drawCircle(
+                        color = Color(0x44FDE68A),
+                        radius = 95.dp.toPx(),
+                        center = Offset(w * 0.36f, h * 0.46f)
+                    )
+                    drawCircle(
+                        color = Color(0xFFFEF3C7),
+                        radius = 52.dp.toPx(),
+                        center = Offset(w * 0.36f, h * 0.46f)
+                    )
+                }
+
+                SkyPhase.DAY -> {
+                    // Higher bright daytime sun
+                    drawCircle(
+                        color = Color(0x33FEF9C3),
+                        radius = 78.dp.toPx(),
+                        center = Offset(w * 0.36f, h * 0.22f)
+                    )
+                    drawCircle(
+                        color = Color(0xFFFEF9C3),
+                        radius = 40.dp.toPx(),
+                        center = Offset(w * 0.36f, h * 0.22f)
+                    )
+                }
+            }
         }
 
+        // 3. Far Mountain Range
         val farShift = parallaxOffset * 0.35f
         val farPath = Path().apply {
             moveTo(-100f + farShift, h)
@@ -780,14 +978,21 @@ fun MountainLandscapeBackground(
         }
         drawPath(path = farPath, color = farMountainColor)
 
-        val cloudColorHigh = if (isNightMode) Color(0x2894A3B8) else Color(0x44FDBA74)
+        // 4. High Drifting Clouds (Thicker and darker when raining)
+        val cloudColorHigh = when {
+            isRaining -> Color(0x6694A3B8)
+            skyPhase == SkyPhase.NIGHT -> Color(0x2894A3B8)
+            skyPhase == SkyPhase.DAY -> Color(0x55FFFFFF)
+            else -> Color(0x44FDBA74)
+        }
         val spanW = w + 420f
         val c1X = ((slowCloudProgress * spanW) % spanW) - 220f
         val c2X = (((slowCloudProgress + 0.48f) * spanW) % spanW) - 220f
 
-        drawStylizedCloud(center = Offset(c1X, h * 0.24f), scale = 1.15f, color = cloudColorHigh)
-        drawStylizedCloud(center = Offset(c2X, h * 0.35f), scale = 0.85f, color = cloudColorHigh)
+        drawStylizedCloud(center = Offset(c1X, h * 0.24f), scale = if (isRaining) 1.45f else 1.15f, color = cloudColorHigh)
+        drawStylizedCloud(center = Offset(c2X, h * 0.35f), scale = if (isRaining) 1.25f else 0.85f, color = cloudColorHigh)
 
+        // 5. Mid Mountain Range
         val midShift = parallaxOffset * 0.65f
         val midPath = Path().apply {
             moveTo(-120f + midShift, h)
@@ -803,13 +1008,20 @@ fun MountainLandscapeBackground(
         }
         drawPath(path = midPath, color = midMountainColor)
 
-        val cloudColorLow = if (isNightMode) Color(0x2264748B) else Color(0x38FED7AA)
+        // 6. Low Valley Mist / Clouds
+        val cloudColorLow = when {
+            isRaining -> Color(0x5564748B)
+            skyPhase == SkyPhase.NIGHT -> Color(0x2264748B)
+            skyPhase == SkyPhase.DAY -> Color(0x44E2E8F0)
+            else -> Color(0x38FED7AA)
+        }
         val c3X = ((fastCloudProgress * spanW) % spanW) - 220f
         val c4X = (((fastCloudProgress + 0.55f) * spanW) % spanW) - 220f
 
-        drawStylizedCloud(center = Offset(c3X, h * 0.54f), scale = 1.35f, color = cloudColorLow)
+        drawStylizedCloud(center = Offset(c3X, h * 0.54f), scale = if (isRaining) 1.55f else 1.35f, color = cloudColorLow)
         drawStylizedCloud(center = Offset(c4X, h * 0.49f), scale = 0.95f, color = cloudColorLow)
 
+        // 7. Foreground Cliff & Gloop's Perch
         val nearShift = parallaxOffset
         val nearPath = Path().apply {
             moveTo(-140f + nearShift, h)
@@ -824,6 +1036,26 @@ fun MountainLandscapeBackground(
         }
         drawPath(path = nearPath, color = nearRidgeColor)
 
+        // 8. Live Falling Rain Overlay (When local weather is rainy)
+        if (isRaining) {
+            val windSlantPx = 10.dp.toPx()
+            rainDrops.forEach { drop ->
+                val progress = (rainProgress * drop.speedMultiplier + drop.yOffsetRatio) % 1f
+                val startY = progress * (h + 60f) - 30f
+                val startX = (drop.xRatio * (w + 120f)) - 40f - (progress * windSlantPx * 2.5f)
+                val len = drop.lengthDp.dp.toPx()
+
+                drawLine(
+                    color = Color(0x66CBD5E1),
+                    start = Offset(startX, startY),
+                    end = Offset(startX - windSlantPx * 0.4f, startY + len),
+                    strokeWidth = 1.6.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        // Ground bottom gradient fade for high icon contrast
         drawRect(
             brush = Brush.verticalGradient(
                 colors = listOf(Color.Transparent, Color(0xE605050D)),
@@ -1073,7 +1305,10 @@ fun AppIconTile(
 }
 
 @Composable
-fun ClockHeader(modifier: Modifier = Modifier) {
+fun ClockHeader(
+    weather: WeatherState,
+    modifier: Modifier = Modifier
+) {
     var currentTime by remember { mutableStateOf("") }
     var currentDayAndDate by remember { mutableStateOf("") }
 
@@ -1102,6 +1337,15 @@ fun ClockHeader(modifier: Modifier = Modifier) {
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium
         )
+        if (weather.temperatureC != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "${weather.temperatureC}°C • ${weather.conditionLabel}",
+                color = Color(0xFFCBD5E1),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 }
 
