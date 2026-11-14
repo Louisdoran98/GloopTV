@@ -3,16 +3,13 @@ package com.example.glooplauncher
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
-import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
@@ -52,12 +49,14 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
@@ -446,16 +445,19 @@ fun GloopTVApp(
                 containerWidthPx = it.width.toFloat()
                 containerHeightPx = it.height.toFloat()
             },
-        color = Color(0xFF0F172A)
+        color = Color(0xFF090814)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Main Home Screen Content (dimmed when screensaver is running)
-            val contentAlpha by animateFloatAsState(
-                targetValue = if (isScreenSaverActive) 0.15f else 1.0f,
-                animationSpec = tween(800),
-                label = "contentAlpha"
+            val total = if (favoriteApps.isNotEmpty()) favoriteApps.size else 1
+            val focusRatio = (focusedIndex.toFloat() / (total - 1).coerceAtLeast(1))
+
+            // 1. Animated Mountain & Cloud Background ("The Mountain" inspired)
+            MountainLandscapeBackground(
+                focusRatio = focusRatio,
+                isNightMode = isSleeping
             )
 
+            // 2. Main Home Screen UI Layer
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -467,17 +469,15 @@ fun GloopTVApp(
                         .padding(top = 8.dp, start = 8.dp)
                 )
 
-                // Standard Top-Right Anchor when screensaver is NOT active
+                // Gloop perched on the foreground mountain peak when screensaver is inactive
                 if (!isScreenSaverActive) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 16.dp, end = 24.dp)
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 56.dp, bottom = 36.dp)
                     ) {
-                        val total = if (favoriteApps.isNotEmpty()) favoriteApps.size else 1
-                        val eyeTargetRatio = (focusedIndex.toFloat() / (total - 1).coerceAtLeast(1))
                         GloopMascot(
-                            eyeTargetRatio = eyeTargetRatio,
+                            eyeTargetRatio = focusRatio,
                             popTrigger = popTrigger,
                             isDancing = isMusicPlaying && !isSleeping,
                             hatType = currentHat,
@@ -569,7 +569,7 @@ fun GloopTVApp(
                 }
             }
 
-            // DVD Screensaver Overlay Layer
+            // 3. DVD Screensaver Overlay Layer
             if (isScreenSaverActive) {
                 Box(
                     modifier = Modifier
@@ -587,6 +587,7 @@ fun GloopTVApp(
                 }
             }
 
+            // 4. App Drawer Overlay Layer
             AnimatedVisibility(
                 visible = isDrawerOpen,
                 enter = slideInVertically(
@@ -652,6 +653,239 @@ fun GloopTVApp(
             }
         }
     }
+}
+
+@Composable
+fun MountainLandscapeBackground(
+    focusRatio: Float,
+    isNightMode: Boolean
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "skyAnimation")
+
+    // Slow high-altitude cloud drift (0f -> 1f loop)
+    val slowCloudProgress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 68000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "slowClouds"
+    )
+
+    // Faster lower valley mist drift
+    val fastCloudProgress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 42000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "fastClouds"
+    )
+
+    // Smooth D-pad horizontal parallax
+    val parallaxOffset by animateFloatAsState(
+        targetValue = (focusRatio - 0.5f) * -45f,
+        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        label = "mountainParallax"
+    )
+
+    // Animated Day/Sunset vs 9PM Night Sky Palette
+    val skyTopColor by animateColorAsState(
+        targetValue = if (isNightMode) Color(0xFF060818) else Color(0xFF1E1B4B),
+        animationSpec = tween(1500),
+        label = "skyTop"
+    )
+    val skyMidColor by animateColorAsState(
+        targetValue = if (isNightMode) Color(0xFF131836) else Color(0xFF7C2D12),
+        animationSpec = tween(1500),
+        label = "skyMid"
+    )
+    val skyHorizonColor by animateColorAsState(
+        targetValue = if (isNightMode) Color(0xFF1E293B) else Color(0xFFF59E0B),
+        animationSpec = tween(1500),
+        label = "skyHorizon"
+    )
+
+    val farMountainColor by animateColorAsState(
+        targetValue = if (isNightMode) Color(0xFF171E36) else Color(0xFF4C1D95),
+        animationSpec = tween(1500),
+        label = "farMountain"
+    )
+    val midMountainColor by animateColorAsState(
+        targetValue = if (isNightMode) Color(0xFF0F1426) else Color(0xFF2E1065),
+        animationSpec = tween(1500),
+        label = "midMountain"
+    )
+    val nearRidgeColor by animateColorAsState(
+        targetValue = if (isNightMode) Color(0xFF070A14) else Color(0xFF110C24),
+        animationSpec = tween(1500),
+        label = "nearRidge"
+    )
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+
+        // 1. Sky Gradient
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(skyTopColor, skyMidColor, skyHorizonColor),
+                startY = 0f,
+                endY = h * 0.78f
+            )
+        )
+
+        // 2. Sun or Moon & Stars
+        if (isNightMode) {
+            // Subtle Starfield
+            val starPositions = listOf(
+                Offset(w * 0.14f, h * 0.12f),
+                Offset(w * 0.28f, h * 0.22f),
+                Offset(w * 0.42f, h * 0.09f),
+                Offset(w * 0.56f, h * 0.18f),
+                Offset(w * 0.68f, h * 0.11f),
+                Offset(w * 0.85f, h * 0.15f),
+                Offset(w * 0.22f, h * 0.34f),
+                Offset(w * 0.61f, h * 0.29f)
+            )
+            starPositions.forEach { star ->
+                drawCircle(
+                    color = Color(0xCCFFFFFF),
+                    radius = 2.dp.toPx(),
+                    center = star
+                )
+            }
+
+            // Glowing Moon
+            drawCircle(
+                color = Color(0x33E2E8F0),
+                radius = 48.dp.toPx(),
+                center = Offset(w * 0.34f, h * 0.24f)
+            )
+            drawCircle(
+                color = Color(0xFFF8FAFC),
+                radius = 28.dp.toPx(),
+                center = Offset(w * 0.34f, h * 0.24f)
+            )
+        } else {
+            // Warm Sunset Disc behind peaks
+            drawCircle(
+                color = Color(0x44FDE68A),
+                radius = 95.dp.toPx(),
+                center = Offset(w * 0.36f, h * 0.46f)
+            )
+            drawCircle(
+                color = Color(0xFFFEF3C7),
+                radius = 52.dp.toPx(),
+                center = Offset(w * 0.36f, h * 0.46f)
+            )
+        }
+
+        // 3. Far Mountain Range (Slowest parallax)
+        val farShift = parallaxOffset * 0.35f
+        val farPath = Path().apply {
+            moveTo(-100f + farShift, h)
+            lineTo(-100f + farShift, h * 0.56f)
+            lineTo(w * 0.16f + farShift, h * 0.36f)
+            lineTo(w * 0.34f + farShift, h * 0.50f)
+            lineTo(w * 0.54f + farShift, h * 0.28f)
+            lineTo(w * 0.74f + farShift, h * 0.48f)
+            lineTo(w * 0.92f + farShift, h * 0.34f)
+            lineTo(w + 100f + farShift, h * 0.52f)
+            lineTo(w + 100f + farShift, h)
+            close()
+        }
+        drawPath(path = farPath, color = farMountainColor)
+
+        // 4. High Drifting Cloud Layer (Wraps seamlessly across screen)
+        val cloudColorHigh = if (isNightMode) Color(0x2894A3B8) else Color(0x44FDBA74)
+        val spanW = w + 420f
+        val c1X = ((slowCloudProgress * spanW) % spanW) - 220f
+        val c2X = (((slowCloudProgress + 0.48f) * spanW) % spanW) - 220f
+
+        drawStylizedCloud(center = Offset(c1X, h * 0.24f), scale = 1.15f, color = cloudColorHigh)
+        drawStylizedCloud(center = Offset(c2X, h * 0.35f), scale = 0.85f, color = cloudColorHigh)
+
+        // 5. Mid Mountain Range (Medium parallax)
+        val midShift = parallaxOffset * 0.65f
+        val midPath = Path().apply {
+            moveTo(-120f + midShift, h)
+            lineTo(-120f + midShift, h * 0.64f)
+            lineTo(w * 0.10f + midShift, h * 0.48f)
+            lineTo(w * 0.28f + midShift, h * 0.62f)
+            lineTo(w * 0.46f + midShift, h * 0.42f)
+            lineTo(w * 0.65f + midShift, h * 0.58f)
+            lineTo(w * 0.84f + midShift, h * 0.44f)
+            lineTo(w + 120f + midShift, h * 0.60f)
+            lineTo(w + 120f + midShift, h)
+            close()
+        }
+        drawPath(path = midPath, color = midMountainColor)
+
+        // 6. Low Valley Mist / Clouds weaving between peaks
+        val cloudColorLow = if (isNightMode) Color(0x2264748B) else Color(0x38FED7AA)
+        val c3X = ((fastCloudProgress * spanW) % spanW) - 220f
+        val c4X = (((fastCloudProgress + 0.55f) * spanW) % spanW) - 220f
+
+        drawStylizedCloud(center = Offset(c3X, h * 0.54f), scale = 1.35f, color = cloudColorLow)
+        drawStylizedCloud(center = Offset(c4X, h * 0.49f), scale = 0.95f, color = cloudColorLow)
+
+        // 7. Foreground Cliff & Ground Base (Includes flat plateau on right for Gloop's perch)
+        val nearShift = parallaxOffset
+        val nearPath = Path().apply {
+            moveTo(-140f + nearShift, h)
+            lineTo(-140f + nearShift, h * 0.72f)
+            lineTo(w * 0.22f + nearShift, h * 0.66f)
+            lineTo(w * 0.52f + nearShift, h * 0.74f)
+            // Slope rising up to Gloop's flat cliff ledge on the right
+            lineTo(w * 0.76f + nearShift, h * 0.58f)
+            lineTo(w * 0.94f + nearShift, h * 0.58f)
+            lineTo(w + 140f + nearShift, h * 0.68f)
+            lineTo(w + 140f + nearShift, h)
+            close()
+        }
+        drawPath(path = nearPath, color = nearRidgeColor)
+
+        // Subtle dark ground fade at the very bottom for high app icon contrast
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color.Transparent, Color(0xE605050D)),
+                startY = h * 0.72f,
+                endY = h
+            )
+        )
+    }
+}
+
+private fun DrawScope.drawStylizedCloud(
+    center: Offset,
+    scale: Float,
+    color: Color
+) {
+    val baseW = 190.dp.toPx() * scale
+    val baseH = 34.dp.toPx() * scale
+
+    // Main elongated cloud pill
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(center.x - baseW * 0.5f, center.y),
+        size = Size(baseW, baseH),
+        cornerRadius = CornerRadius(baseH * 0.5f, baseH * 0.5f)
+    )
+
+    // Upper billowing puffs
+    drawCircle(
+        color = color,
+        radius = baseH * 0.85f,
+        center = Offset(center.x - baseW * 0.14f, center.y + baseH * 0.12f)
+    )
+    drawCircle(
+        color = color,
+        radius = baseH * 0.68f,
+        center = Offset(center.x + baseW * 0.15f, center.y + baseH * 0.22f)
+    )
 }
 
 @Composable
@@ -891,9 +1125,9 @@ fun ClockHeader(modifier: Modifier = Modifier) {
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = currentDayAndDate,
-            color = Color(0xFF94A3B8),
+            color = Color(0xFFE2E8F0),
             fontSize = 14.sp,
-            fontWeight = FontWeight.Normal
+            fontWeight = FontWeight.Medium
         )
     }
 }
@@ -915,8 +1149,8 @@ fun GloopMascot(
     }
 
     val idleOffsetY by infiniteTransition.animateFloat(
-        initialValue = if (isSleeping) -4f else (if (isDancing) -26f else -12f),
-        targetValue = if (isSleeping) 4f else (if (isDancing) 18f else 12f),
+        initialValue = if (isSleeping) -2f else (if (isDancing) -26f else -8f),
+        targetValue = if (isSleeping) 2f else (if (isDancing) 10f else 4f),
         animationSpec = infiniteRepeatable(
             animation = tween(animDuration, easing = if (isDancing) FastOutLinearInEasing else EaseInOutSine),
             repeatMode = RepeatMode.Reverse
@@ -925,8 +1159,8 @@ fun GloopMascot(
     )
 
     val idleRotation by infiniteTransition.animateFloat(
-        initialValue = if (isSleeping) -1f else (if (isDancing) -12f else -4f),
-        targetValue = if (isSleeping) 1f else (if (isDancing) 12f else 4f),
+        initialValue = if (isSleeping) -1f else (if (isDancing) -12f else -3f),
+        targetValue = if (isSleeping) 1f else (if (isDancing) 12f else 3f),
         animationSpec = infiniteRepeatable(
             animation = tween(if (isDancing) animDuration * 2 else animDuration + 400, easing = EaseInOutSine),
             repeatMode = RepeatMode.Reverse
@@ -1147,7 +1381,7 @@ fun GloopMascot(
                             color = Color.White,
                             topLeft = Offset(size.width * 0.20f, size.height * 0.68f),
                             size = Size(size.width * 0.60f, size.height * 0.22f),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx())
+                            cornerRadius = CornerRadius(10.dp.toPx())
                         )
                         drawCircle(
                             color = Color.White,
@@ -1172,7 +1406,7 @@ fun GloopMascot(
                             color = Color(0xFFE2E8F0),
                             topLeft = Offset(size.width * 0.20f, size.height * 0.70f),
                             size = Size(size.width * 0.60f, size.height * 0.20f),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx())
+                            cornerRadius = CornerRadius(8.dp.toPx())
                         )
                         drawCircle(
                             color = Color(0xFFE2E8F0),
