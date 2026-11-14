@@ -304,7 +304,6 @@ fun GloopTVApp(
 
     val isMusicPlaying = activePlayback?.isPlaying == true || isAudioActive
 
-    // Hat and sleep state logic
     var currentHat by remember { mutableStateOf(HatType.NONE) }
     var isSleeping by remember { mutableStateOf(false) }
 
@@ -332,7 +331,6 @@ fun GloopTVApp(
     var focusedIndex by remember { mutableIntStateOf(0) }
     var popTrigger by remember { mutableIntStateOf(0) }
 
-    // Screen Saver / DVD Idle State
     var isScreenSaverActive by remember { mutableStateOf(false) }
     val fiveMinutesMillis = 5 * 60 * 1000L
 
@@ -348,7 +346,6 @@ fun GloopTVApp(
         }
     }
 
-    // DVD physics variables
     var containerWidthPx by remember { mutableFloatStateOf(0f) }
     var containerHeightPx by remember { mutableFloatStateOf(0f) }
     val mascotBoxSizeDp = 150.dp
@@ -366,7 +363,6 @@ fun GloopTVApp(
         label = "mascotColor"
     )
 
-    // DVD bouncing frame loop
     LaunchedEffect(isScreenSaverActive, containerWidthPx, containerHeightPx) {
         if (isScreenSaverActive && containerWidthPx > 0f && containerHeightPx > 0f) {
             val maxX = (containerWidthPx - mascotBoxSizePx).coerceAtLeast(0f)
@@ -451,13 +447,11 @@ fun GloopTVApp(
             val total = if (favoriteApps.isNotEmpty()) favoriteApps.size else 1
             val focusRatio = (focusedIndex.toFloat() / (total - 1).coerceAtLeast(1))
 
-            // 1. Animated Mountain & Cloud Background ("The Mountain" inspired)
             MountainLandscapeBackground(
                 focusRatio = focusRatio,
                 isNightMode = isSleeping
             )
 
-            // 2. Main Home Screen UI Layer
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -469,7 +463,6 @@ fun GloopTVApp(
                         .padding(top = 8.dp, start = 8.dp)
                 )
 
-                // Gloop perched on the foreground mountain peak when screensaver is inactive
                 if (!isScreenSaverActive) {
                     Box(
                         modifier = Modifier
@@ -569,7 +562,6 @@ fun GloopTVApp(
                 }
             }
 
-            // 3. DVD Screensaver Overlay Layer
             if (isScreenSaverActive) {
                 Box(
                     modifier = Modifier
@@ -587,7 +579,6 @@ fun GloopTVApp(
                 }
             }
 
-            // 4. App Drawer Overlay Layer
             AnimatedVisibility(
                 visible = isDrawerOpen,
                 enter = slideInVertically(
@@ -662,7 +653,6 @@ fun MountainLandscapeBackground(
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "skyAnimation")
 
-    // Slow high-altitude cloud drift (0f -> 1f loop)
     val slowCloudProgress by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -673,7 +663,6 @@ fun MountainLandscapeBackground(
         label = "slowClouds"
     )
 
-    // Faster lower valley mist drift
     val fastCloudProgress by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -684,14 +673,12 @@ fun MountainLandscapeBackground(
         label = "fastClouds"
     )
 
-    // Smooth D-pad horizontal parallax
     val parallaxOffset by animateFloatAsState(
         targetValue = (focusRatio - 0.5f) * -45f,
         animationSpec = spring(stiffness = Spring.StiffnessLow),
         label = "mountainParallax"
     )
 
-    // Animated Day/Sunset vs 9PM Night Sky Palette
     val skyTopColor by animateColorAsState(
         targetValue = if (isNightMode) Color(0xFF060818) else Color(0xFF1E1B4B),
         animationSpec = tween(1500),
@@ -728,7 +715,6 @@ fun MountainLandscapeBackground(
         val w = size.width
         val h = size.height
 
-        // 1. Sky Gradient
         drawRect(
             brush = Brush.verticalGradient(
                 colors = listOf(skyTopColor, skyMidColor, skyHorizonColor),
@@ -737,9 +723,7 @@ fun MountainLandscapeBackground(
             )
         )
 
-        // 2. Sun or Moon & Stars
         if (isNightMode) {
-            // Subtle Starfield
             val starPositions = listOf(
                 Offset(w * 0.14f, h * 0.12f),
                 Offset(w * 0.28f, h * 0.22f),
@@ -758,7 +742,6 @@ fun MountainLandscapeBackground(
                 )
             }
 
-            // Glowing Moon
             drawCircle(
                 color = Color(0x33E2E8F0),
                 radius = 48.dp.toPx(),
@@ -770,7 +753,6 @@ fun MountainLandscapeBackground(
                 center = Offset(w * 0.34f, h * 0.24f)
             )
         } else {
-            // Warm Sunset Disc behind peaks
             drawCircle(
                 color = Color(0x44FDE68A),
                 radius = 95.dp.toPx(),
@@ -783,7 +765,6 @@ fun MountainLandscapeBackground(
             )
         }
 
-        // 3. Far Mountain Range (Slowest parallax)
         val farShift = parallaxOffset * 0.35f
         val farPath = Path().apply {
             moveTo(-100f + farShift, h)
@@ -799,7 +780,6 @@ fun MountainLandscapeBackground(
         }
         drawPath(path = farPath, color = farMountainColor)
 
-        // 4. High Drifting Cloud Layer (Wraps seamlessly across screen)
         val cloudColorHigh = if (isNightMode) Color(0x2894A3B8) else Color(0x44FDBA74)
         val spanW = w + 420f
         val c1X = ((slowCloudProgress * spanW) % spanW) - 220f
@@ -808,7 +788,6 @@ fun MountainLandscapeBackground(
         drawStylizedCloud(center = Offset(c1X, h * 0.24f), scale = 1.15f, color = cloudColorHigh)
         drawStylizedCloud(center = Offset(c2X, h * 0.35f), scale = 0.85f, color = cloudColorHigh)
 
-        // 5. Mid Mountain Range (Medium parallax)
         val midShift = parallaxOffset * 0.65f
         val midPath = Path().apply {
             moveTo(-120f + midShift, h)
@@ -824,7 +803,6 @@ fun MountainLandscapeBackground(
         }
         drawPath(path = midPath, color = midMountainColor)
 
-        // 6. Low Valley Mist / Clouds weaving between peaks
         val cloudColorLow = if (isNightMode) Color(0x2264748B) else Color(0x38FED7AA)
         val c3X = ((fastCloudProgress * spanW) % spanW) - 220f
         val c4X = (((fastCloudProgress + 0.55f) * spanW) % spanW) - 220f
@@ -832,14 +810,12 @@ fun MountainLandscapeBackground(
         drawStylizedCloud(center = Offset(c3X, h * 0.54f), scale = 1.35f, color = cloudColorLow)
         drawStylizedCloud(center = Offset(c4X, h * 0.49f), scale = 0.95f, color = cloudColorLow)
 
-        // 7. Foreground Cliff & Ground Base (Includes flat plateau on right for Gloop's perch)
         val nearShift = parallaxOffset
         val nearPath = Path().apply {
             moveTo(-140f + nearShift, h)
             lineTo(-140f + nearShift, h * 0.72f)
             lineTo(w * 0.22f + nearShift, h * 0.66f)
             lineTo(w * 0.52f + nearShift, h * 0.74f)
-            // Slope rising up to Gloop's flat cliff ledge on the right
             lineTo(w * 0.76f + nearShift, h * 0.58f)
             lineTo(w * 0.94f + nearShift, h * 0.58f)
             lineTo(w + 140f + nearShift, h * 0.68f)
@@ -848,7 +824,6 @@ fun MountainLandscapeBackground(
         }
         drawPath(path = nearPath, color = nearRidgeColor)
 
-        // Subtle dark ground fade at the very bottom for high app icon contrast
         drawRect(
             brush = Brush.verticalGradient(
                 colors = listOf(Color.Transparent, Color(0xE605050D)),
@@ -867,7 +842,6 @@ private fun DrawScope.drawStylizedCloud(
     val baseW = 190.dp.toPx() * scale
     val baseH = 34.dp.toPx() * scale
 
-    // Main elongated cloud pill
     drawRoundRect(
         color = color,
         topLeft = Offset(center.x - baseW * 0.5f, center.y),
@@ -875,7 +849,6 @@ private fun DrawScope.drawStylizedCloud(
         cornerRadius = CornerRadius(baseH * 0.5f, baseH * 0.5f)
     )
 
-    // Upper billowing puffs
     drawCircle(
         color = color,
         radius = baseH * 0.85f,
